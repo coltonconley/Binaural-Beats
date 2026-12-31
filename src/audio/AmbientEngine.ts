@@ -150,7 +150,8 @@ export class AmbientEngine {
     }
 
     try {
-      const response = await fetch(`/ambient/${meta.filename}`)
+      const base = import.meta.env.BASE_URL
+      const response = await fetch(`${base}ambient/${meta.filename}`)
       if (!response.ok) {
         console.warn(`Failed to fetch ambient sound: ${meta.filename}`)
         return null

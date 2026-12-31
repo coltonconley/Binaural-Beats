@@ -1,0 +1,784 @@
+<!doctype html>
+<!--
+  Throwaway test for Meta Ray-Ban Display glasses. Not the start of the real app.
+
+  What it answers:
+    1. When the display sleeps, can a web app keep running, seeing, hearing and
+       speaking, and can it light the display up by itself?
+    2. If not, can it hold the display awake but black, so it looks empty?
+    3. How fast does the battery drop while the camera and microphone stay on?
+
+  Two Chromium habits shaped it (read in its source, December 2026):
+    - A playing camera video holds the screen awake, and on Android it stops taking
+      frames once the page is hidden. So test 1 puts no video on the page, and
+      frames are read straight from the camera track.
+    - On Android a hidden page is frozen after a minute unless it is making sound.
+      So the page hums far below what anyone can hear, and test 1 runs well past
+      that minute.
+
+  Camera frames and sound are checked and thrown away. Nothing is stored or sent.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A throwaway test: can an app on these glasses keep working and speak up after the display goes to sleep?">
+<meta name="application-name" content="Sleep test">
+<meta name="mrbd-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Sleep test</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --text: #ffffff;
+    --quiet: #c6d2dc;
+    --signal: #ffd24a;
+    --surface: #1a2732;
+    --edge: #54697a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #000; }
+  body { color: var(--text); font: 500 26px/1.35 system-ui, Roboto, sans-serif; }
+
+  .screen {
+    min-block-size: 100vh;
+    min-block-size: 100dvh;
+    padding: 28px 38px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  h1 { margin: 0; font-size: 40px; line-height: 1.12; font-weight: 650; text-wrap: balance; }
+  p { margin: 0; text-wrap: pretty; }
+  .quiet { color: var(--quiet); font-size: 24px; }
+  .push { margin-block-start: auto; }
+  .stack { display: grid; gap: 14px; }
+
+  button {
+    inline-size: 100%;
+    padding: 13px 20px;
+    border: 2px solid var(--edge);
+    border-radius: 18px;
+    background: var(--surface);
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+  }
+  .home button { text-align: start; }
+  button small { display: block; font-size: 23px; font-weight: 500; color: var(--quiet); }
+  button:focus { outline: 5px solid var(--signal); outline-offset: 2px; border-color: transparent; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 14px; }
+  .row button { padding-inline: 8px; }
+  .answers button { font-size: 34px; padding-block: 24px; }
+
+  .clock { font-size: 150px; line-height: 1; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+
+  /* One dot means the app is awake. It becomes the big ring when the app wants you. */
+  .live { display: flex; align-items: center; gap: 14px; }
+  .live::before { content: ""; flex: none; inline-size: 16px; block-size: 16px; border-radius: 50%; border: 3px solid var(--quiet); }
+  .live[data-on="true"]::before { background: var(--signal); border-color: var(--signal); }
+  .hello { align-items: center; justify-content: center; }
+  .hello strong {
+    display: grid; place-items: center;
+    inline-size: min(76vw, 76vh, 460px); aspect-ratio: 1;
+    border: 16px solid var(--signal); border-radius: 50%;
+    font-size: 104px; font-weight: 750; letter-spacing: 0.02em;
+  }
+
+  dl { margin: 0; display: grid; gap: 9px; font-size: 25px; line-height: 1.3; }
+  dl div { display: grid; grid-template-columns: 104px 1fr; gap: 12px; }
+  dt { color: var(--quiet); }
+  dd { margin: 0; font-weight: 600; }
+  .log { margin: 0; padding: 0; list-style: none; font-size: 22px; line-height: 1.45; overflow-wrap: anywhere; }
+  .log li { display: grid; grid-template-columns: 62px 1fr; }
+  .log b { color: var(--quiet); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  .holder { position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 2px; block-size: 2px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+
+<script type="module">
+const VERSION = 1;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+
+/* ---------- The three tests ---------- */
+
+const TESTS = {
+  asleep: {
+    number: 1, title: 'Does it keep working asleep?', hint: '3 minutes, hands still', length: 3 * MINUTE,
+    cues: [[60, 'voice'], [120, 'hello'], [135, 'nudge'], [150, 'clear']],
+    opening: 'Starting. Keep your hands still for three minutes.',
+    before: [
+      'Keep your hands still for 3 minutes. The display will go dark.',
+      'A voice will speak. When it asks, say yes out loud.',
+      'Watch for the word HELLO.',
+      'Nothing after 3 minutes? Wake the display, or open the app again if it closed.',
+    ],
+  },
+  awake: {
+    number: 2, title: 'Can it stay awake?', hint: '90 seconds, hands still', length: 90 * SECOND,
+    cues: [[40, 'voice'], [60, 'hello'], [80, 'clear']],
+    opening: 'Starting. Keep your hands still.',
+    before: [
+      'This time the app tries to keep the display awake but black. You should see one small dot.',
+      'Keep your hands still for 90 seconds. When the voice asks, say yes out loud.',
+      'Watch for the word HELLO.',
+    ],
+  },
+  battery: {
+    number: 3, title: 'How fast does the battery drop?', hint: '10 minutes, carry on as normal', length: 10 * MINUTE,
+    cues: [],
+    opening: 'Starting. Carry on as normal for ten minutes.',
+    before: [
+      'Leave this open and carry on as normal for 10 minutes. The camera and microphone stay on.',
+      'A voice will tell you when it is done.',
+    ],
+  },
+};
+const ORDER = Object.keys(TESTS);
+
+const CUES = {
+  voice: (kit, cue) => speak(kit, cue, 'If you can hear this, say yes out loud.'),
+  hello: () => show('hello', [el('strong', {}, 'HELLO')], { focus: false }),
+  nudge: (kit, cue) => speak(kit, cue, 'The word hello should be on your display now.'),
+  clear: (kit) => rest(kit),
+};
+
+const BLACK_AFTER = 10 * SECOND;   // when the display is held awake, how long the clock stays up
+const PAUSED = 4 * SECOND;         // heartbeats further apart than this mean the app was paused
+const DROPOUT = 6 * SECOND;        // no new picture or sound for this long counts as a dropout
+
+/* ---------- Small helpers ---------- */
+
+const app = document.getElementById('app');
+
+const clock = (ms) => {
+  const s = Math.max(0, Math.round(ms / SECOND));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+const span = (ms) => {
+  const s = Math.max(1, Math.round(ms / SECOND));
+  if (s < 60) return s === 1 ? '1 second' : `${s} seconds`;
+  return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
+};
+const percent = (level) => `${Math.round(level * 100)}%`;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'class' || key.startsWith('data-')) node.setAttribute(key, value);
+    else node[key] = value;
+  }
+  node.append(...children.flat(Infinity).filter(Boolean));
+  return node;
+}
+
+let screen = '';
+let shownAt = 0;
+function show(name, children, { focus = true } = {}) {
+  app.replaceChildren(el('section', { class: `screen ${name}` }, children));
+  screen = name;
+  shownAt = performance.now();
+  scrollTo(0, 0);
+  if (focus) app.querySelector('button')?.focus({ preventScroll: true });
+}
+
+// The pinch that wakes the display must not also press whatever has just appeared.
+function press(label, action, small) {
+  const button = el('button', { type: 'button' }, label, small && el('small', {}, small));
+  button.addEventListener('click', async () => {
+    if (performance.now() - shownAt < 400) return;
+    try { await action(); } catch (error) { broken(error); }
+  });
+  return button;
+}
+
+const memory = {};   // in case the glasses refuse storage
+function save(run) {
+  memory[run.test] = run;
+  try { localStorage.setItem(`sleep-test:${run.test}`, JSON.stringify(run)); } catch { /* memory still has it */ }
+}
+function load(test) {
+  try { return JSON.parse(localStorage.getItem(`sleep-test:${test}`)) ?? memory[test]; } catch { return memory[test]; }
+}
+function forget(test) {
+  delete memory[test];
+  try { localStorage.removeItem(`sleep-test:${test}`); } catch { /* nothing stored */ }
+}
+
+/* ---------- Screens ---------- */
+
+function home() {
+  const done = ORDER.map((test) => { const run = load(test); return run?.finished ? run : null; });
+  show('home', [
+    el('h1', {}, 'Sleep test'),
+    el('div', { class: 'stack' }, ORDER.map((test, i) => press(
+      `${TESTS[test].number}. ${TESTS[test].title}`,
+      () => (done[i] ? results(done[i]) : intro(test)),
+      done[i] ? verdict(done[i]) : TESTS[test].hint,
+    ))),
+    el('p', { class: 'quiet push' }, 'Nothing is recorded or sent anywhere.'),
+  ]);
+  const next = done.findIndex((run) => !run);
+  if (next > 0) app.querySelectorAll('button')[next].focus({ preventScroll: true });
+}
+
+function intro(test) {
+  const lines = [...TESTS[test].before];
+  if (test === 'battery') lines.splice(1, 0, needsAwake(test) ? 'You should see one small dot.' : 'The display will go dark. That is fine.');
+  show('intro', [
+    el('h1', {}, TESTS[test].title),
+    lines.map((line) => el('p', {}, line)),
+    el('div', { class: 'row push' }, press('Start', () => start(test)), press('Back', home)),
+  ]);
+}
+
+const WHY = {
+  NotAllowedError: () => 'Access was not allowed. Middle tap to open the app menu, then choose Permissions.',
+  NotFoundError: (them) => `This app can’t use ${them} yet. Check that the glasses run version 131 or later, that Meta has verified your ID, and that Developer Mode is on.`,
+  NotReadableError: (them) => `Something else is using ${them}. End any call or recording first.`,
+};
+function blocked(kit, tracks) {
+  const { run } = kit;
+  const missing = ['camera', 'mic'].filter((kind) => run[kind].error);
+  const names = missing.map((kind) => (kind === 'mic' ? 'microphone' : 'camera')).join(' or ');
+  const them = missing.length > 1 ? 'them' : 'it';
+  const reasons = new Set(missing.map((kind) => WHY[run[kind].error]?.(them) ?? `The glasses gave this reason: ${run[kind].error}.`));
+  show('blocked', [
+    el('h1', {}, `No ${names}`),
+    [...reasons].map((reason) => el('p', {}, reason)),
+    el('div', { class: 'stack push' },
+      press('Try again', () => { shutDown(kit); return start(run.test); }),
+      press(`Run the test without ${them}`, () => begin(kit, tracks))),
+  ]);
+}
+
+function running(run) {
+  const { on: camera } = run.camera, { on: mic } = run.mic;
+  show('running', [
+    el('div', { class: 'clock', id: 'left' }, clock(TESTS[run.test].length - since(run))),
+    el('p', {}, run.test === 'battery' ? 'Carry on as normal.' : 'Hands still. Look around as normal.'),
+    el('p', { class: 'live quiet', 'data-on': camera || mic },
+      camera && mic ? 'Camera and microphone on' : camera ? 'Camera on, no microphone' : mic ? 'Microphone on, no camera' : 'No camera or microphone'),
+    el('div', { class: 'push' }, press('Stop test', () => finish(run, 'stopped'))),
+  ], { focus: false });
+}
+
+function black(run) {
+  show('black', [el('p', { class: 'live push', 'data-on': run.camera.on || run.mic.on })], { focus: false });
+}
+
+// What a test shows between cues: black if the display is being held awake, else the clock.
+const rest = (kit) => (kit.run.awake && Date.now() >= kit.blackAt ? black(kit.run) : running(kit.run));
+
+function wrapUp(run) {
+  const asks = [];
+  if (run.test === 'asleep') {
+    asks.push(['dark', 'Did the display go dark?']);
+    if (run.cues.voice) asks.push(['heard', 'Did a voice speak while it was dark?']);
+  }
+  if (run.cues.hello) asks.push(['lit', run.test === 'asleep' ? 'Did HELLO light up by itself?' : 'Did you see the word HELLO?']);
+
+  const next = () => {
+    const ask = asks.shift();
+    if (!ask) return results(run);
+    const answer = (value) => () => { run.answers[ask[0]] = value; next(); };
+    show('question', [
+      el('h1', {}, ask[1]),
+      el('div', { class: 'row answers push' }, press('Yes', answer(true)), press('No', answer(false))),
+    ]);
+  };
+  const count = ['', 'One quick question', 'Two quick questions', 'Three quick questions'][asks.length];
+  show('finished', [
+    el('h1', {}, 'Test finished'),
+    run.finished === 'closed' && el('p', {}, 'The app was closed during the test.'),
+    run.finished === 'paused' && el('p', {}, 'The app was paused during the test.'),
+    count && el('p', {}, `${count} about what you noticed.`),
+    el('div', { class: 'push' }, press(count ? 'Continue' : 'See results', next)),
+  ]);
+}
+
+function results(run) {
+  run.seen = true;
+  save(run);
+  const next = nextAfter(run);
+  show('results', [
+    el('h1', {}, verdict(run)),
+    el('dl', {}, details(run).map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, value)))),
+    el('div', { class: 'stack push' },
+      next && press(`Next: ${TESTS[next].title}`, () => intro(next)),
+      el('div', { class: 'row' }, press('Run again', () => intro(run.test)), press('Log', () => log(run)), press('All tests', home))),
+  ]);
+}
+
+function log(run) {
+  show('log-screen', [
+    press('Back to results', () => results(run)),
+    el('ul', { class: 'log' }, run.log.map(([t, text]) => el('li', {}, el('b', {}, clock(t)), text))),
+  ]);
+}
+
+function broken(error) {
+  if (current) shutDown(current);
+  show('broken', [
+    el('h1', {}, 'Something went wrong'),
+    el('p', {}, String(error?.message ?? error)),
+    el('div', { class: 'push' }, press('All tests', home)),
+  ]);
+}
+
+/* ---------- Running a test ---------- */
+
+let current = null;   // the live run, plus how to undo everything it switched on
+
+function newRun(test) {
+  return {
+    test, finished: null, seen: false, awake: false, startedAt: Date.now(), lastTick: Date.now(), endedAt: null,
+    camera: { on: false, gaps: [] }, mic: { on: false, gaps: [], levels: [] },
+    battery: [], charged: false, pauses: [], touches: [], cues: {}, answers: {}, log: [],
+  };
+}
+const since = (run) => Date.now() - run.startedAt;
+function note(run, text) {
+  if (run.log.length < 400) run.log.push([since(run), text]);
+}
+
+async function start(test) {
+  if (current) return;
+  const run = newRun(test);
+  const kit = current = { run, undo: [], blackAt: 0 };
+  hum(kit);
+
+  let skip;
+  const skipped = new Promise((resolve) => { skip = () => resolve(null); });
+  show('starting', [
+    el('h1', {}, 'Starting'),
+    el('p', {}, 'Allow the camera and microphone if the glasses ask.'),
+    el('div', { class: 'push' }, press('Go on without them', skip)),
+  ], { focus: false });
+
+  const opening = openSenses(run);
+  const tracks = await Promise.race([opening, skipped]);
+  if (!tracks) {
+    opening.then((late) => late.forEach((track) => track.stop()));
+    run.camera.error = run.mic.error = 'Skipped';
+    return begin(kit, []);
+  }
+  if (run.camera.error || run.mic.error) {
+    kit.undo.push(() => tracks.forEach((track) => track.stop()));
+    return blocked(kit, tracks);
+  }
+  return begin(kit, tracks);
+}
+
+async function openSenses(run) {
+  const ask = async (want) => (await navigator.mediaDevices.getUserMedia(want)).getTracks();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    run.camera.error = run.mic.error = 'NotFoundError';
+    return [];
+  }
+  try {
+    return await ask({ video: true, audio: true });
+  } catch (error) {
+    note(run, `camera with microphone: ${error.name}`);
+    if (error.name === 'NotAllowedError') {   // you said no, so don't ask again straight away
+      run.camera.error = run.mic.error = error.name;
+      return [];
+    }
+  }
+  const tracks = [];
+  for (const [kind, want] of [['camera', { video: true }], ['mic', { audio: true }]]) {
+    try { tracks.push(...await ask(want)); }
+    catch (error) { run[kind].error = error.name; note(run, `${kind} alone: ${error.name}`); }
+  }
+  return tracks;
+}
+
+async function begin(kit, tracks) {
+  const { run } = kit;
+  for (const track of tracks) {
+    const kind = track.kind === 'video' ? 'camera' : 'mic';
+    run[kind].on = true;
+    kit.undo.push(() => track.stop());
+    track.addEventListener('ended', () => { run[kind].endedAt ??= since(run); note(run, `${kind} turned off`); });
+    track.addEventListener('mute', () => note(run, `${kind} muted`));
+    track.addEventListener('unmute', () => note(run, `${kind} unmuted`));
+    (kind === 'camera' ? watchCamera : watchMic)(kit, track).catch((error) => {
+      run[kind].unchecked = true;
+      note(run, `${kind} could not be checked: ${error.message}`);
+    });
+  }
+  await watchBattery(kit);
+  run.awake = needsAwake(run.test);
+  if (run.awake) await holdAwake(kit);
+
+  run.startedAt = run.lastTick = Date.now();
+  kit.blackAt = run.startedAt + BLACK_AFTER;
+  run.log.forEach((line) => { line[0] = 0; });
+  const browser = navigator.userAgent.match(/Chrom(?:e|ium)\/(\d+)/)?.[1] ?? 'unknown';
+  note(run, `started, page version ${VERSION}, Chrome ${browser}, screen ${innerWidth} by ${innerHeight}`);
+  save(run);
+  running(run);
+  speak(kit, {}, TESTS[run.test].opening);
+  heartbeat(kit);
+}
+
+// Browsers slow down or stop timers on hidden pages, so a worker and the microphone keep time as well.
+function heartbeat(kit) {
+  const beat = kit.beat = () => tick(kit);
+  const timer = setInterval(beat, SECOND);
+  kit.undo.push(() => clearInterval(timer));
+  try {
+    const worker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000)'])));
+    worker.onmessage = beat;
+    kit.undo.push(() => worker.terminate());
+  } catch (error) { note(kit.run, `worker: ${error.name}`); }
+}
+
+function tick(kit) {
+  const { run } = kit;
+  const now = Date.now(), gap = now - run.lastTick, at = now - run.startedAt;
+  if (run.finished || gap < 0.95 * SECOND) return;
+  run.lastTick = now;
+  if (gap > PAUSED) {
+    run.pauses.push([at - gap, at]);
+    note(run, `was paused for ${span(gap)}`);
+    // Tests 1 and 2 are answered by a real pause, so stop there and ask what you noticed.
+    if (gap > 2 * PAUSED && run.test !== 'battery') return finish(run, 'paused');
+  }
+
+  checkSense(kit, 'camera', kit.eye, now, gap);
+  checkSense(kit, 'mic', kit.ear, now, gap);
+  kit.eye?.look();
+  if (kit.ear) {
+    if (run.test !== 'battery') run.mic.levels.push([at, Number(kit.ear.peak.toFixed(4))]);
+    kit.ear.peak = 0;
+  }
+  kit.still?.fillRect(0, 0, 2, 2);
+
+  for (const [seconds, name] of TESTS[run.test].cues) {
+    if (at < seconds * SECOND || run.cues[name]) continue;
+    run.cues[name] = { at };
+    note(run, `cue: ${name}, page ${document.visibilityState}`);
+    CUES[name](kit, run.cues[name]);
+  }
+  if (run.awake && screen === 'running' && now >= kit.blackAt) black(run);
+  const left = document.getElementById('left');
+  if (left) left.textContent = clock(TESTS[run.test].length - at);
+
+  save(run);
+  if (at >= TESTS[run.test].length) finish(run, 'done');
+}
+
+function finish(run, how) {
+  if (run.finished) return;
+  const kit = current;
+  run.finished = how;
+  run.endedAt = since(run);
+  if (kit.battery) run.battery.push([run.endedAt, kit.battery.level]);
+  note(run, how === 'done' ? 'finished' : `finished early: ${how}`);
+  shutDown(kit);
+  if (how === 'stopped') { forget(run.test); return home(); }
+  save(run);
+  wrapUp(run);
+  if (how === 'done') speak(kit, {}, 'Test finished. Wake the display to see your results.');
+}
+
+function shutDown(kit) {
+  for (const undo of kit.undo.splice(0)) { try { undo(); } catch { /* already off */ } }
+  if ('speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
+  if (current === kit) current = null;
+}
+
+/* ---------- The parts a test switches on ---------- */
+
+// A 40 Hz tone at about -63 dB: far too quiet to hear, but the browser counts it as
+// sound, and a page that is making sound is not frozen while hidden.
+function hum(kit) {
+  try {
+    const audio = new AudioContext();
+    const tone = audio.createOscillator(), quiet = audio.createGain();
+    tone.frequency.value = 40;
+    quiet.gain.value = 0.001;
+    tone.connect(quiet).connect(audio.destination);
+    tone.start();
+    audio.addEventListener('statechange', () => note(kit.run, `hum ${audio.state}`));
+    kit.undo.push(() => audio.close());
+  } catch (error) { note(kit.run, `hum: ${error.name}`); }
+}
+
+// One frame a second, straight from the camera track. A small patch from the middle is
+// reduced to one number: if it never changes, the picture is frozen, blank or missing.
+// (Drawing whole frames to a canvas instead piled up over 1 MB of memory a second.)
+async function watchCamera(kit, track) {
+  const { width, height, frameRate } = track.getSettings();
+  note(kit.run, `camera ${width} by ${height}, ${Math.round(frameRate ?? 0)} frames a second`);
+  const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
+  let busy = false, last = null, warned = false;
+  const eye = kit.eye = {
+    freshAt: Date.now(),
+    async look() {
+      if (busy) return;
+      busy = true;
+      const { value: frame } = await reader.read();
+      if (frame) {
+        let print;
+        try {
+          print = await patchOf(frame);
+        } catch (error) {           // the patch can't be read here, so settle for "a new frame arrived"
+          print = frame.timestamp;
+          if (!warned) note(kit.run, `camera patch: ${error.name}`);
+          warned = true;
+        }
+        frame.close();
+        if (last === null) note(kit.run, 'first camera frame');
+        if (print !== last) eye.freshAt = Date.now();
+        last = print;
+      }
+      busy = false;
+    },
+  };
+}
+
+async function patchOf(frame) {
+  const { x, y, width, height } = frame.visibleRect;
+  const middle = (from, size) => from + Math.floor((size - 64) / 4) * 2;   // even numbers only
+  const rect = { x: middle(x, width), y: middle(y, height), width: 64, height: 64 };
+  const patch = new Uint8Array(frame.allocationSize({ rect }));
+  await frame.copyTo(patch, { rect });
+  let print = 0;
+  for (const value of patch) print = (print * 31 + value) >>> 0;
+  return print;
+}
+
+// Follows the microphone all the time and keeps only the loudest moment of each second.
+async function watchMic(kit, track) {
+  const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  const ear = kit.ear = { freshAt: Date.now(), peak: 0 };
+  for (;;) {
+    const { value: sound } = await reader.read();
+    if (!sound) return;
+    const samples = new Float32Array(sound.numberOfFrames);
+    sound.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+    sound.close();
+    for (const sample of samples) ear.peak = Math.max(ear.peak, Math.abs(sample));
+    ear.freshAt = Date.now();
+    kit.beat?.();
+  }
+}
+
+function checkSense(kit, kind, sense, now, gap) {
+  const state = kit.run[kind];
+  if (!sense || state.endedAt != null) return;
+  if (gap > PAUSED) sense.freshAt = now;      // the app was paused, not the camera or microphone
+  const open = state.gaps.at(-1)?.[1] === null ? state.gaps.at(-1) : null;
+  const quietFor = now - sense.freshAt;
+  if (!open && quietFor > DROPOUT) {
+    state.gaps.push([sense.freshAt - kit.run.startedAt, null]);
+    note(kit.run, `${kind} stopped delivering`);
+  } else if (open && quietFor < DROPOUT / 2) {
+    open[1] = now - kit.run.startedAt;
+    note(kit.run, `${kind} delivering again`);
+  }
+}
+
+async function watchBattery(kit) {
+  const { run } = kit;
+  try {
+    const battery = kit.battery = await navigator.getBattery();
+    const read = () => {
+      run.battery.push([since(run), battery.level]);
+      run.charged ||= battery.charging;
+      note(run, `battery ${percent(battery.level)}${battery.charging ? ', charging' : ''}`);
+    };
+    read();
+    for (const event of ['levelchange', 'chargingchange']) {
+      battery.addEventListener(event, read);
+      kit.undo.push(() => battery.removeEventListener(event, read));
+    }
+  } catch { note(run, 'battery level not available'); }
+}
+
+// The official request may be refused, and a playing video holds the screen awake too, so use both.
+async function holdAwake(kit) {
+  const { run } = kit;
+  kit.still = el('canvas', { width: 2, height: 2 }).getContext('2d');
+  const video = el('video', { class: 'holder', muted: true, playsInline: true, srcObject: kit.still.canvas.captureStream() });
+  document.body.append(video);
+  kit.still.fillRect(0, 0, 2, 2);
+  video.play().then(() => note(run, 'keep awake: video playing'), (error) => note(run, `keep awake: video ${error.name}`));
+  kit.undo.push(() => { video.pause(); video.srcObject = null; video.remove(); });
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    note(run, 'keep awake: granted');
+    lock.addEventListener('release', () => { if (!run.finished) note(run, 'keep awake: taken away'); });
+    kit.undo.push(() => lock.release());
+  } catch (error) { note(run, `keep awake: ${navigator.wakeLock ? error.name : 'not supported'}`); }
+}
+
+function speak(kit, cue, text) {
+  const { run } = kit;
+  if (!('speechSynthesis' in window)) { cue.failed = 'not supported'; note(run, 'voice: not supported'); return; }
+  const line = kit.line = new SpeechSynthesisUtterance(text);   // kept, or its events can get lost
+  line.lang = 'en-US';
+  line.addEventListener('start', () => { cue.began = since(run); note(run, 'voice started'); });
+  line.addEventListener('end', () => { cue.ended = since(run); note(run, 'voice ended'); });
+  line.addEventListener('error', (event) => { cue.failed = event.error || 'unknown'; note(run, `voice: ${cue.failed}`); });
+  speechSynthesis.speak(line);
+}
+
+/* ---------- Turning a run into plain answers ---------- */
+
+const lost = (run) => run.pauses.reduce((sum, [from, to]) => sum + to - from, 0);
+const ran = (run) => run?.finished === 'done' && lost(run) < 10 * SECOND;
+const stoppedAt = (run) => (run.finished === 'closed' ? run.endedAt : run.pauses[0]?.[0]);
+
+// Which of the camera and microphone came on but did not last.
+const faded = (run) => ['camera', 'mic'].filter((kind) => {
+  const { on, unchecked, endedAt, gaps } = run[kind];
+  if (!on || unchecked) return false;
+  const missing = gaps.reduce((sum, [from, to]) => sum + (to ?? run.endedAt) - from, 0);
+  return endedAt != null || missing > 20 * SECOND || (kind === 'mic' && run.cues.voice && answered(run) === 'silent');
+});
+const stops = (kinds) => (kinds.length === 2 ? 'the camera and mic stop' : kinds[0] === 'mic' ? 'the mic stops' : 'the camera stops');
+
+// Could the real app run this way: still going, still seeing and hearing, and able to show you something?
+const usable = (run) => ran(run) && run.answers.lit && !faded(run).length;
+
+// The battery test runs whichever way the real app would have to.
+function needsAwake(test) {
+  if (test !== 'battery') return test === 'awake';
+  if (usable(load('asleep'))) return false;
+  return usable(load('awake')) || !ran(load('asleep'));
+}
+
+function nextAfter(run) {
+  if (run.test === 'asleep') return !run.answers.dark && ran(run) ? null : usable(run) ? 'battery' : 'awake';
+  if (run.test === 'awake') return usable(run) || ran(load('asleep')) ? 'battery' : null;
+  return null;
+}
+
+function verdict(run) {
+  const { dark, heard, lit } = run.answers;
+  const gone = faded(run);
+  if (run.test === 'awake') {
+    if (!ran(run) || !lit) return 'It can’t stay awake';
+    return gone.length ? `It stays awake, but ${stops(gone)}` : 'It can stay awake';
+  }
+  if (run.test === 'battery') return batteryVerdict(run);
+  if (!ran(run)) return `It stopped at ${clock(stoppedAt(run))}`;
+  if (!dark) return 'The display never went dark';
+  if (gone.length) return `It runs asleep, but ${stops(gone)}`;
+  if (lit) return 'It works asleep and can light up';
+  return heard ? 'It works asleep but can only speak' : 'It runs asleep but can’t reach you';
+}
+
+function batteryVerdict(run) {
+  if (run.charged) return 'Charging, so this doesn’t count';
+  if (run.finished === 'closed' || lost(run) > 30 * SECOND) return `It stopped at ${clock(stoppedAt(run))}`;
+  if (faded(run).length) return `It ran, but ${stops(faded(run))}`;
+  if (run.battery.length < 2) return 'No battery reading';
+  const drop = run.battery[0][1] - run.battery.at(-1)[1];
+  if (drop < 0.015) return 'The battery barely moved';
+  return `About ${(run.endedAt / drop / (60 * MINUTE)).toFixed(1)} hours on a full charge`;
+}
+
+function details(run) {
+  const rows = [['App', appLine(run)]];
+  if (run.test === 'battery') rows.push(['Display', run.awake ? 'Held awake but black' : 'Left to go dark']);
+  else rows.push(['Voice', voiceLine(run)], ['Display', displayLine(run)]);
+  rows.push(['Camera', senseLine(run, 'camera')], ['Mic', senseLine(run, 'mic')]);
+  if (run.battery.length > 1) rows.push(['Battery', `${percent(run.battery[0][1])} to ${percent(run.battery.at(-1)[1])} in ${span(Math.round(run.endedAt / (5 * SECOND)) * 5 * SECOND)}`]);
+  const early = run.touches.find((t) => t > 2 * SECOND && t < 120 * SECOND);
+  if (run.test === 'asleep' && run.finished === 'done' && early) rows.push(['Note', `You touched the controls at ${clock(early)}, so run it again.`]);
+  return rows;
+}
+
+function appLine(run) {
+  if (run.finished === 'closed') return `Closed at about ${clock(run.endedAt)}`;
+  if (!run.pauses.length) return 'Kept running';
+  const first = clock(run.pauses[0][0]);
+  return run.pauses.length === 1 ? `Paused at ${first} for ${span(lost(run))}` : `Paused ${run.pauses.length} times, ${span(lost(run))} in all`;
+}
+
+function voiceLine(run) {
+  const cue = run.cues.voice;
+  if (!cue) return 'Never got to speak';
+  if (cue.failed) return 'Could not speak';
+  if (cue.began == null) return run.answers.heard ? 'You heard it in the dark' : 'Asked to speak, but nothing played';
+  if (cue.began - cue.at > 5 * SECOND) return `Held back until ${clock(cue.began)}`;
+  if (run.test === 'awake') return `Spoke at ${clock(cue.began)}`;
+  return run.answers.heard ? 'You heard it in the dark' : 'It played, but not in the dark for you';
+}
+
+function displayLine(run) {
+  const { dark, lit } = run.answers;
+  if (run.test === 'awake') return !run.cues.hello ? 'Never got to show HELLO' : lit ? 'Showed HELLO' : 'You didn’t see HELLO';
+  if (!dark) return 'Never went dark';
+  if (!run.cues.hello) return 'Went dark';
+  return lit ? 'Went dark, then lit up by itself' : 'Went dark and stayed dark';
+}
+
+function senseLine(run, kind) {
+  const state = run[kind], what = kind === 'camera' ? 'picture' : 'sound';
+  if (!state.on) return { NotAllowedError: 'Not allowed', NotFoundError: 'Not available to this app', Skipped: 'Skipped' }[state.error] ?? `Could not start (${state.error})`;
+  if (state.unchecked) return 'Came on, but could not be checked';
+  if (state.endedAt != null) return `Turned off at ${clock(state.endedAt)}`;
+  const [first] = state.gaps;
+  if (first) return first[1] === null ? `No ${what} after ${clock(first[0])}` : `No ${what} from ${clock(first[0])} to ${clock(first[1])}`;
+  if (run.finished !== 'done') return 'Worked until the app stopped';
+  if (kind === 'camera' || run.test === 'battery') return 'Worked the whole time';
+  return { yes: 'Heard you say yes', silent: 'Stayed on, but only silence', no: 'Stayed on, no clear yes' }[answered(run)];
+}
+
+// Was there a clearly louder moment in the seconds after the voice asked for a yes?
+function answered(run) {
+  const cue = run.cues.voice;
+  if (!cue) return 'no';
+  const between = (from, to) => run.mic.levels.filter(([t]) => t >= from && t <= to).map(([, level]) => level);
+  const before = between(cue.at - 20 * SECOND, cue.at - SECOND).sort((a, b) => a - b);
+  const usual = before[Math.floor(before.length / 2)] ?? 0;
+  const ended = (cue.ended ?? cue.at + 4 * SECOND) + 1.2 * SECOND;
+  const loudest = Math.max(0, ...between(ended, ended + 8 * SECOND));
+  return loudest === 0 ? 'silent' : loudest > Math.max(0.01, 2 * usual) ? 'yes' : 'no';
+}
+
+/* ---------- Things the glasses or the wearer do to the page ---------- */
+
+document.addEventListener('visibilitychange', () => { if (current) { note(current.run, `page ${document.visibilityState}`); save(current.run); } });
+document.addEventListener('freeze', () => { if (current) { note(current.run, 'page frozen'); save(current.run); } });
+document.addEventListener('resume', () => { if (current) note(current.run, 'page unfrozen'); });
+addEventListener('pagehide', () => {
+  if (!current) return;
+  note(current.run, 'page closed');
+  save(current.run);
+  shutDown(current);
+});
+addEventListener('error', (event) => { if (current) note(current.run, `error: ${event.message}`); });
+addEventListener('unhandledrejection', (event) => { if (current) note(current.run, `error: ${event.reason?.message ?? event.reason}`); });
+addEventListener('keydown', (event) => {
+  if (!current || event.repeat) return;
+  const { run } = current;
+  run.touches.push(since(run));
+  note(run, `touched the controls (${event.key})`);
+  if (screen === 'black') { current.blackAt = Date.now() + BLACK_AFTER; running(run); }   // bring back the Stop button
+}, true);
+
+// A run that never got its results shown is picked up here. If it never even finished,
+// the app was closed in the middle of it, and that is a result too.
+const pending = ORDER.map(load).find((run) => run && !run.seen);
+if (pending) {
+  if (!pending.finished) {
+    pending.finished = 'closed';
+    pending.endedAt = pending.lastTick - pending.startedAt;
+    save(pending);
+  }
+  wrapUp(pending);
+} else home();
+</script>
+</body>
+</html>

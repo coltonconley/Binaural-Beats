@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  base: '/Bineural-Beats/',
+  base: '/Binaural-Beats/',
   plugins: [
     react(),
     tailwindcss(),
